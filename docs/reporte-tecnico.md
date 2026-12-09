@@ -1,138 +1,153 @@
-# Reporte técnico: arquitectura de infraestructura AWS Multi-Region
+# Reporte técnico: AWS Multi-Region Infrastructure
+
+**Autor:** Ángel David González Guadarrama  
+**Plataforma:** Amazon Web Services  
+**Regiones:** Norte de Virginia (`us-east-1`) y Ohio (`us-east-2`)
 
 ## 1. Introducción
 
-Este documento describe una infraestructura implementada en Amazon Web Services (AWS) que distribuye recursos de red, cómputo y base de datos entre dos regiones geográficas: Norte de Virginia (`us-east-1`) y Ohio (`us-east-2`).
+En este proyecto desarrollé una infraestructura en AWS distribuida en dos regiones: Norte de Virginia y Ohio. La implementación integra redes virtuales, subredes públicas y privadas, tablas de rutas, gateways NAT, grupos de seguridad, servidores EC2 y bases de datos MySQL mediante Amazon RDS.
 
-La infraestructura evidenciada utiliza dos redes virtuales privadas (VPC), ocho instancias Amazon EC2 y una instancia Amazon RDS con motor MySQL Community. Las instancias EC2 se distribuyen entre dos zonas de disponibilidad dentro de cada región. En Norte de Virginia se observan servidores Windows Server; en Ohio se observan servidores Ubuntu.
+La distribución regional permite separar los recursos de cada entorno y contar con una instancia principal de base de datos en Norte de Virginia y una réplica en Ohio.
 
-La documentación se elaboró a partir de cinco capturas de la consola de AWS. Por ello, las afirmaciones del reporte se limitan a los datos visibles en esas evidencias.
+## 2. Objetivo
 
-## 2. Objetivo general
+Diseñar y documentar una infraestructura multirregional en AWS, organizando los recursos de red, servidores y bases de datos para disponer de un entorno principal y otro secundario.
 
-Documentar el diseño y la configuración observada de una infraestructura AWS distribuida en dos regiones, identificando sus redes virtuales, instancias de cómputo, distribución por zonas de disponibilidad y servicio de base de datos.
+## 3. Distribución de la infraestructura
 
-## 3. Objetivos específicos
+| Recurso | Norte de Virginia | Ohio |
+|---|---|---|
+| Región | `us-east-1` | `us-east-2` |
+| VPC | `NorteVirginiaP-vpc` | `OhioP-vpc` |
+| CIDR IPv4 | `10.0.0.0/18` | `10.11.0.0/18` |
+| Instancias EC2 | 4 Windows Server | 4 Ubuntu Server |
+| Zonas de disponibilidad | `us-east-1a`, `us-east-1b` | `us-east-2a`, `us-east-2b` |
+| Base de datos | MySQL principal | MySQL réplica |
 
-- Identificar las VPC y sus bloques de direccionamiento IPv4.
-- Describir la distribución regional de las instancias EC2.
-- Registrar los tipos de instancia y las zonas de disponibilidad observadas.
-- Documentar la instancia Amazon RDS MySQL identificada en Norte de Virginia.
-- Establecer el alcance y las limitaciones de la evidencia disponible.
+## 4. Redes virtuales y segmentación
 
-## 4. Alcance y metodología
+### 4.1 VPC de Norte de Virginia
 
-El análisis se realizó mediante la revisión de cinco capturas de la consola de AWS:
+La VPC `NorteVirginiaP-vpc` utiliza el bloque IPv4 `10.0.0.0/18`. Dentro de esta red organicé subredes públicas y privadas distribuidas entre `us-east-1a` y `us-east-1b`. La consola muestra, además, cinco subredes identificadas como `RDS-Pvt-subnet-1` a `RDS-Pvt-subnet-5`, agrupadas mediante `RDS-Pvt-rt`.
 
-| Evidencia | Contenido |
+| Subred | Tipo | CIDR |
+|---|---|---|
+| `NorteVirginiaP-subnet-public1-us-east-1a` | Pública | `10.0.10.0/24` |
+| `NorteVirginiaP-subnet-public2-us-east-1b` | Pública | `10.0.11.0/24` |
+| `NorteVirginiaP-subnet-private1-us-east-1a` | Privada | `10.0.20.0/24` |
+| `NorteVirginiaP-subnet-private2-us-east-1b` | Privada | `10.0.21.0/24` |
+
+Las cinco subredes adicionales para RDS se distribuyen en bloques `/25` dentro del direccionamiento de la VPC.
+
+### 4.2 VPC de Ohio
+
+La VPC `OhioP-vpc` utiliza el bloque IPv4 `10.11.0.0/18`. También cuenta con dos subredes públicas y dos privadas, distribuidas entre `us-east-2a` y `us-east-2b`.
+
+| Subred | Tipo | CIDR |
+|---|---|---|
+| `OhioP-subnet-public1-us-east-2a` | Pública | `10.11.10.0/24` |
+| `OhioP-subnet-public2-us-east-2b` | Pública | `10.11.11.0/24` |
+| `OhioP-subnet-private1-us-east-2a` | Privada | `10.11.20.0/24` |
+| `OhioP-subnet-private2-us-east-2b` | Privada | `10.11.21.0/24` |
+
+Para RDS se creó el grupo de subredes `ohio-rds-subnet-group`, que utiliza las dos subredes privadas de Ohio.
+
+## 5. Tablas de rutas y gateways NAT
+
+En Norte de Virginia se identifican tablas de rutas para las subredes públicas, privadas y las subredes destinadas a RDS. Entre los nombres visibles se encuentran `NorteVirginiaP-rtb-public`, `NorteVirginiaP-rtb-private1-us-east-1a`, `NorteVirginiaP-rtb-private2-us-east-1b` y `RDS-Pvt-rt`.
+
+En Ohio se observan `OhioP-rtb-public`, `OhioP-rtb-private1-us-east-2a` y `OhioP-rtb-private2-us-east-2b`.
+
+También desplegué un NAT Gateway público en cada región. Ambos aparecen en estado `Available`. Esta configuración permite que los recursos privados tengan salida hacia servicios externos cuando sus tablas de rutas dirigen el tráfico hacia el NAT Gateway correspondiente.
+
+## 6. Instancias EC2
+
+La infraestructura incluye ocho instancias EC2, cuatro por región.
+
+### Norte de Virginia
+
+| Instancia | Sistema | Zona de disponibilidad |
+|---|---|---|
+| `WindowsServer-1` | Windows Server | `us-east-1a` |
+| `WindowsServer-2` | Windows Server | `us-east-1b` |
+| `WebServerWindows-1` | Windows Server | `us-east-1a` |
+| `WebServerWindows-2` | Windows Server | `us-east-1b` |
+
+### Ohio
+
+| Instancia | Sistema | Zona de disponibilidad |
+|---|---|---|
+| `UbuntuServer` | Ubuntu Server | `us-east-2b` |
+| `UbuntuServer (Secondary)` | Ubuntu Server | `us-east-2a` |
+| `WebServerLinux-1` | Ubuntu Server | `us-east-2a` |
+| `WebServerLinux-2` | Ubuntu Server | `us-east-2b` |
+
+Las instancias se distribuyen entre dos zonas de disponibilidad en cada región para organizar los servidores por función y ubicación.
+
+## 7. Grupos de seguridad
+
+Separé las reglas de acceso según el tipo de servidor y servicio. Las reglas de entrada que se configuraron incluyen: 
+
+| Grupo | Servicio | Protocolo | Puerto | Origen configurado |
+|---|---|---|---:|---|
+| `WindowsServer-SG` | RDP | TCP | 3389 | IP administrativa individual (`/32`) |
+| `WebServer-SG` | HTTP | TCP | 80 | `0.0.0.0/0` |
+| `WebServer-SG` | HTTPS | TCP | 443 | `0.0.0.0/0` |
+| `LinuxServer-SG` | SSH | TCP | 22 | IP administrativa individual (`/32`) |
+| `WebServerLinux-SG` | SSH | TCP | 22 | IP administrativa individual (`/32`) |
+| `WebServerLinux-SG` | HTTP | TCP | 80 | `0.0.0.0/0` |
+| `rds-ec2-1` | MySQL/Aurora | TCP | 3306 | Grupo de seguridad `ec2-rds-1` |
+
+Con esta separación, la administración remota, el tráfico web y el acceso a la base de datos utilizan reglas específicas.
+
+## 8. Amazon RDS y replicación regional
+
+### 8.1 Instancia principal en Norte de Virginia
+
+La instancia `databasenortevirginiaprivate` está disponible en `us-east-1a` y tiene el rol **Principal**. Su configuración es la siguiente:
+
+| Propiedad | Configuración |
 |---|---|
-| 01 | Lista de VPC en Norte de Virginia |
-| 02 | Instancias EC2 Windows en Norte de Virginia |
-| 03 | Instancia RDS en Norte de Virginia |
-| 04 | Lista de VPC en Ohio |
-| 05 | Instancias EC2 Ubuntu en Ohio |
+| Motor | MySQL Community `8.4.11` |
+| Clase | `db.t4g.micro` |
+| CPU y memoria | 2 vCPU y 1 GiB RAM |
+| Almacenamiento | 20 GiB SSD `gp2` |
+| Cifrado | Habilitado |
+| Clave KMS | `aws/rds` |
+| Escalado automático | Habilitado |
+| Límite máximo de almacenamiento | 1000 GiB |
+| Multi-AZ | Deshabilitado |
+| Database Insights | Estándar |
 
-Las capturas representan el estado de los recursos en el momento en que fueron tomadas. No deben interpretarse como una comprobación del estado actual de la cuenta.
+### 8.2 Réplica en Ohio
 
-## 5. Descripción general de la arquitectura
+La instancia de Ohio aparece disponible con el rol **Réplica**, en la zona `us-east-2a`. Se utiliza MySQL Community `8.4.11`, clase `db.t4g.micro`, 2 vCPU, 1 GiB RAM y almacenamiento de 20 GiB SSD `gp2`. El cifrado y el escalado automático están habilitados, con límite máximo de 1000 GiB. Multi-AZ se encuentra deshabilitado.
 
-La arquitectura está distribuida en dos regiones de AWS. Cada región cuenta con una VPC independiente y recursos de cómputo EC2.
+El grupo de subredes `ohio-rds-subnet-group` incluye las subredes privadas `OhioP-subnet-private1-us-east-2a` (`10.11.20.0/24`) y `OhioP-subnet-private2-us-east-2b` (`10.11.21.0/24`).
 
-### 5.1 Norte de Virginia (`us-east-1`)
+### 8.3 Funcionamiento de la replicación
 
-La evidencia 01 identifica una VPC denominada `NorteVirginiaP-vpc`, con estado `Available` y bloque CIDR IPv4 `10.0.0.0/18`.
+La instancia principal recibe las operaciones de escritura y la réplica regional mantiene una copia de los datos mediante replicación asíncrona. Debido a este funcionamiento, puede existir un pequeño retraso entre la confirmación de una escritura en Virginia y su disponibilidad en Ohio.
 
-En esta región se identifican cuatro instancias EC2 de tipo `t3.small`:
+Si la instancia principal deja de estar disponible y se decide continuar el servicio desde Ohio, el procedimiento consiste en promover la réplica para convertirla en una instancia independiente con capacidad de lectura y escritura. Después se actualiza el endpoint de conexión utilizado por la aplicación para que apunte a la instancia promovida.
 
-| Nombre de instancia | Tipo | Zona de disponibilidad | Estado en la captura |
-|---|---|---|---|
-| `WindowsServer-1` | `t3.small` | `us-east-1a` | Detenida |
-| `WindowsServer-2` | `t3.small` | `us-east-1b` | Detenida |
-| `WebServerWindows-1` | `t3.small` | `us-east-1a` | Detenida |
-| `WebServerWindows-2` | `t3.small` | `us-east-1b` | Detenida |
+## 9. Almacenamiento y respaldos
 
-Los nombres de las instancias permiten distinguir dos recursos denominados WindowsServer y dos denominados WebServerWindows. Las capturas no muestran el software instalado ni las funciones efectivamente ejecutadas dentro de cada servidor; por tanto, el reporte no afirma que IIS, aplicaciones específicas o balanceadores estén configurados.
+RDS utiliza almacenamiento SSD `gp2` de 20 GiB en cada región. El cifrado está habilitado mediante la clave administrada `aws/rds` y el escalado automático permite ampliar el almacenamiento hasta 1000 GiB.
 
-### 5.2 Ohio (`us-east-2`)
+Por separado, las instancias EC2 utilizan volúmenes EBS `gp3`. En Norte de Virginia se observan volúmenes de 5 GiB, 10 GiB y 20 GiB; en Ohio se observan volúmenes de 12 GiB, 17 GiB y 27 GiB. Los registros visibles muestran 3000 IOPS y rendimiento de 125 MiB/s.
 
-La evidencia 04 identifica una VPC denominada `OhioP-vpc`, con estado `Available` y bloque CIDR IPv4 `10.11.0.0/18`.
-
-En esta región se identifican cuatro instancias EC2 de tipo `t3.small`:
-
-| Nombre de instancia | Tipo | Zona de disponibilidad | Estado en la captura |
-|---|---|---|---|
-| `UbuntuServer` | `t3.small` | `us-east-2b` | Detenida |
-| `UbuntuServer (Secondary)` | `t3.small` | `us-east-2a` | Detenida |
-| `WebServerLinux-1` | `t3.small` | `us-east-2a` | Detenida |
-| `WebServerLinux-2` | `t3.small` | `us-east-2b` | Detenida |
-
-Los nombres permiten identificar dos instancias UbuntuServer y dos WebServerLinux. Las capturas no permiten verificar los servicios, paquetes, aplicaciones o configuraciones instalados en ellas.
-
-## 6. Servicio de base de datos
-
-La evidencia 03 muestra una instancia de Amazon RDS en Norte de Virginia con los siguientes datos:
-
-| Parámetro | Valor observado |
-|---|---|
-| Identificador | `databasenortevirginiaprivate` |
-| Motor | MySQL Community |
-| Clase de instancia | `db.t4g.micro` |
-| Región | Norte de Virginia (`us-east-1`) |
-| Zona de disponibilidad | `us-east-1a` |
-| Estado en la captura | Detenida |
-
-En las cinco evidencias originales no aparece una instancia RDS desplegada en Ohio. Por ello, esta versión del inventario documenta una sola instancia de base de datos, ubicada en Norte de Virginia.
-
-La existencia de una segunda base de datos, una réplica de lectura o un mecanismo de replicación no se considera demostrada por estas cinco capturas.
-
-## 7. Resumen del inventario
-
-| Recurso | Cantidad evidenciada |
-|---|---:|
-| Regiones AWS | 2 |
-| VPC | 2 |
-| Instancias EC2 | 8 |
-| Instancias EC2 Windows | 4 |
-| Instancias EC2 Ubuntu | 4 |
-| Instancias RDS | 1 |
-| Zonas de disponibilidad con instancias EC2 | 4 |
-
-## 8. Observaciones técnicas
-
-1. **Separación regional:** los recursos están distribuidos entre `us-east-1` y `us-east-2`, con una VPC identificada en cada región.
-2. **Direccionamiento independiente:** las VPC utilizan los bloques `10.0.0.0/18` y `10.11.0.0/18`, respectivamente.
-3. **Distribución por zonas:** las instancias EC2 aparecen repartidas entre dos zonas de disponibilidad en cada región.
-4. **Diversidad de sistemas operativos:** la región de Norte de Virginia contiene instancias identificadas como Windows Server y Ohio contiene instancias identificadas como Ubuntu Server.
-5. **Base de datos:** la única instancia RDS visible en las evidencias originales se encuentra en Norte de Virginia.
-
-## 9. Limitaciones de la evidencia
-
-Las cinco capturas no permiten confirmar:
-
-- La configuración de las tablas de rutas y las rutas efectivas de cada subred.
-- Las reglas completas de los grupos de seguridad.
-- La conectividad entre las dos VPC.
-- La existencia de un balanceador de carga.
-- La configuración interna de Windows Server o Ubuntu.
-- La instalación y funcionamiento de servicios web.
-- La conectividad de las aplicaciones con RDS.
-- La existencia o funcionamiento de una réplica de base de datos.
-- La ejecución de pruebas de disponibilidad, rendimiento o recuperación ante desastres.
-
-Estos elementos deberán documentarse únicamente si se cuenta con evidencia adicional y verificable.
+En la configuración de la instancia principal se muestran copias de seguridad automatizadas con retención de un día e instantáneas disponibles.
 
 ## 10. Conclusión
 
-La infraestructura documentada presenta una distribución de recursos AWS en dos regiones, con redes VPC independientes y ocho instancias EC2 distribuidas entre diferentes zonas de disponibilidad. También incorpora una instancia Amazon RDS con motor MySQL en Norte de Virginia.
+Con este proyecto implementé una infraestructura AWS distribuida en Norte de Virginia y Ohio. La solución integra VPC independientes, segmentación de subredes, tablas de rutas, gateways NAT, grupos de seguridad y ocho servidores EC2 con Windows Server y Ubuntu.
 
-La separación regional y la distribución de instancias constituyen una base para estudiar diseños de continuidad operativa y recuperación ante desastres. Sin embargo, la distribución de recursos por sí sola no demuestra alta disponibilidad ni recuperación automática. Para acreditar esas capacidades sería necesario documentar y probar los mecanismos de conectividad, replicación, conmutación y recuperación correspondientes.
+La parte de datos incorpora una instancia MySQL principal en Norte de Virginia y una réplica en Ohio, ambas administradas mediante Amazon RDS. Esta distribución permite mantener los recursos organizados por región y contar con una base de datos secundaria para apoyar la continuidad del servicio.
 
-Este reporte constituye el inventario técnico inicial de la infraestructura, basado exclusivamente en las cinco evidencias originales.
+La arquitectura reúne los componentes principales de una infraestructura multirregional y sirve como base para seguir realizando pruebas de replicación, acceso a los servicios y recuperación ante contingencias.
 
-## 11. Evidencias anexas
+## 11. Evidencias
 
-- `evidence/01-vpc-norte-virginia.png`
-- `evidence/02-ec2-windows-norte-virginia.png`
-- `evidence/03-rds-norte-virginia.png`
-- `evidence/04-vpc-ohio.png`
-- `evidence/05-ec2-ubuntu-ohio.png`
+Las capturas que acompañan este reporte se encuentran en la carpeta [`evidence/`](../evidence/README.md). Ahí se documentan las VPC, instancias EC2, subredes, tablas de rutas, NAT Gateways, grupos de seguridad, configuración de RDS y volúmenes EBS.
